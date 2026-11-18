@@ -1006,9 +1006,9 @@ $('#my-editor').trumbowyg({
     plugins: {
         pasteImage: {
             maxFileSize: 400 * 1024, // 400 KB
-            compress: true,
             maxWidth: 1600,
             maxHeight: 1600,
+            compress: true, // or {resize: true, reencode: true, mimeType: 'auto', ...}
             onError: function (message) {
                 alert(message);
             }
@@ -1024,16 +1024,6 @@ $('#my-editor').trumbowyg({
                     <br>
                     <strong>Default</strong>: <code>0</code>
                 </dd>
-                <dt><strong><code>compress</code></strong> <code class="type">boolean</code></dt>
-                <dd>
-                    Compress the images which are too large instead of ignoring them. An image larger than
-                    <code>maxFileSize</code>, <code>maxWidth</code> or <code>maxHeight</code> is downscaled and
-                    re-encoded in the browser, lowering its quality and then its dimensions until it fits
-                    <code>maxFileSize</code>. Images which already fit are pasted unchanged.
-                    Re-encoding strips the image metadata (EXIF, GPS...) and flattens animated GIFs to their first frame.
-                    <br>
-                    <strong>Default</strong>: <code>false</code>
-                </dd>
                 <dt><strong><code>maxWidth</code></strong> <code class="type">number</code></dt>
                 <dd>
                     Maximum width of a pasted image, in pixels, when <code>compress</code> is enabled.
@@ -1048,31 +1038,73 @@ $('#my-editor').trumbowyg({
                     <br>
                     <strong>Default</strong>: <code>0</code>
                 </dd>
-                <dt><strong><code>mimeType</code></strong> <code class="type">string</code></dt>
+                <dt><strong><code>compress</code></strong> <code class="type">boolean|object</code></dt>
                 <dd>
-                    Format of the compressed images: <code>'image/jpeg'</code> or <code>'image/webp'</code>.
-                    Falls back to JPEG when the browser can't encode the requested format.
+                    Compress the images which are too large instead of ignoring them. An image larger than
+                    <code>maxFileSize</code>, <code>maxWidth</code> or <code>maxHeight</code> is resized and/or
+                    re-encoded in the browser. Changing the format and quality is tried first, and the dimensions
+                    are reduced only when that isn't enough. Images which already fit are pasted unchanged, and a
+                    compressed image is never heavier than the original one.
+                    Re-encoding strips the image metadata (EXIF, GPS...) and flattens animated GIFs to their first frame.
                     <br>
-                    <strong>Default</strong>: <code>'image/jpeg'</code>
-                </dd>
-                <dt><strong><code>quality</code></strong> <code class="type">number</code></dt>
-                <dd>
-                    Starting quality of the compressed images, between <code>0</code> and <code>1</code>.
+                    <code>true</code> uses the defaults below, an object overrides some of them.
                     <br>
-                    <strong>Default</strong>: <code>0.8</code>
-                </dd>
-                <dt><strong><code>minQuality</code></strong> <code class="type">number</code></dt>
-                <dd>
-                    Lowest quality used before reducing the image dimensions, between <code>0</code> and <code>1</code>.
-                    <br>
-                    <strong>Default</strong>: <code>0.5</code>
-                </dd>
-                <dt><strong><code>maxInputFileSize</code></strong> <code class="type">number</code></dt>
-                <dd>
-                    Images larger than this size, in bytes, are refused without being decoded, when
-                    <code>compress</code> is enabled. <code>0</code> means unlimited.
-                    <br>
-                    <strong>Default</strong>: <code>25 * 1024 * 1024</code> (25 MB)
+                    <strong>Default</strong>: <code>false</code>
+                    <dl>
+                        <dt><strong><code>resize</code></strong> <code class="type">boolean</code></dt>
+                        <dd>
+                            Allow reducing the image dimensions, to fit <code>maxWidth</code> and <code>maxHeight</code>
+                            and, as a last resort, <code>maxFileSize</code>.
+                            <br>
+                            <strong>Default</strong>: <code>true</code>
+                        </dd>
+                        <dt><strong><code>reencode</code></strong> <code class="type">boolean</code></dt>
+                        <dd>
+                            Allow changing the image format and lowering its quality. When disabled, a resized image
+                            keeps its format, and formats the browser can't encode (GIF, BMP...) are refused.
+                            <br>
+                            <strong>Default</strong>: <code>true</code>
+                        </dd>
+                        <dt><strong><code>mimeType</code></strong> <code class="type">string</code></dt>
+                        <dd>
+                            Format of the compressed images. <code>'auto'</code> keeps the input format when possible,
+                            then falls back to WebP (or JPEG when the browser can't encode WebP), which keeps
+                            transparency. <code>'image/jpeg'</code> or <code>'image/webp'</code> force a format, with a
+                            JPEG fallback.
+                            <br>
+                            <strong>Default</strong>: <code>'auto'</code>
+                        </dd>
+                        <dt><strong><code>quality</code></strong> <code class="type">number</code></dt>
+                        <dd>
+                            Starting quality of lossy formats, between <code>0</code> and <code>1</code>.
+                            <br>
+                            <strong>Default</strong>: <code>0.8</code>
+                        </dd>
+                        <dt><strong><code>minQuality</code></strong> <code class="type">number</code></dt>
+                        <dd>
+                            Lowest quality used before reducing the image dimensions, between <code>0</code> and <code>1</code>.
+                            <br>
+                            <strong>Default</strong>: <code>0.5</code>
+                        </dd>
+                        <dt><strong><code>minScale</code></strong> <code class="type">number</code></dt>
+                        <dd>
+                            Smallest dimensions an image can be reduced to, between <code>0</code> and <code>1</code>,
+                            as a fraction of its dimensions once <code>maxWidth</code> and <code>maxHeight</code> are
+                            applied (its original dimensions when they aren't set). The aspect ratio is always kept:
+                            with <code>maxWidth: 1200</code> and <code>minScale: 0.5</code>, a 4000×2000 image is first
+                            reduced to 1200×600, and is never made smaller than 600×300 to fit <code>maxFileSize</code>.
+                            An image which can't fit <code>maxFileSize</code> above this floor is refused.
+                            <br>
+                            <strong>Default</strong>: <code>0.25</code>
+                        </dd>
+                        <dt><strong><code>maxInputFileSize</code></strong> <code class="type">number</code></dt>
+                        <dd>
+                            Images larger than this size, in bytes, are refused without being decoded.
+                            <code>0</code> means unlimited.
+                            <br>
+                            <strong>Default</strong>: <code>25 * 1024 * 1024</code> (25 MB)
+                        </dd>
+                    </dl>
                 </dd>
                 <dt><strong><code>onError</code></strong> <code class="type">function</code></dt>
                 <dd>

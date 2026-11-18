@@ -59,7 +59,8 @@ $('#editor-max-file-size')
             <div id="editor-compress">
                 <p>
                     With the <code>compress</code> option, an image larger than <code>maxFileSize</code>,
-                    <code>maxWidth</code> or <code>maxHeight</code> is downscaled and re-encoded instead of being ignored.
+                    <code>maxWidth</code> or <code>maxHeight</code> is resized and/or re-encoded instead of being ignored.
+                    It is never made heavier than the original image.
                     Try to paste a large screenshot here.
                 </p>
             </div>
@@ -71,9 +72,13 @@ $('#editor-compress')
     plugins: {
         pasteImage: {
             maxFileSize: 200 * 1024, // 200 KB
-            compress: true,
             maxWidth: 1200,
             maxHeight: 1200,
+            compress: {
+                resize: true,
+                reencode: true,
+                mimeType: 'auto'
+            },
             onError: function (message) {
                 alert(message);
             }

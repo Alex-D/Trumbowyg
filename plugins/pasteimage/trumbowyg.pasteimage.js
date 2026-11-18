@@ -12,20 +12,30 @@
     'use strict';
 
     var defaultOptions = {
-        maxFileSize: 0,                     // Maximum image size, in bytes. 0 means unlimited.
+        maxFileSize: 0,     // Maximum image size, in bytes. 0 means unlimited.
+        maxWidth: 0,        // Maximum image width, in px, when compress is enabled. 0 means unlimited.
+        maxHeight: 0,       // Maximum image height, in px, when compress is enabled. 0 means unlimited.
 
-        // Compression of images which are too large.
+        // Compression of images which are too large: false, true, or an object overriding defaultCompressOptions.
         // When enabled, an image bigger than maxFileSize, maxWidth or maxHeight is
-        // downscaled and re-encoded through a canvas instead of being ignored.
+        // resized and/or re-encoded through a canvas instead of being ignored.
         compress: false,
-        maxWidth: 0,                        // Maximum image width, in px. 0 means unlimited.
-        maxHeight: 0,                       // Maximum image height, in px. 0 means unlimited.
-        mimeType: 'image/jpeg',             // Output type: 'image/jpeg' or 'image/webp' (falls back to JPEG when unsupported)
-        quality: 0.8,                       // Starting quality, between 0 and 1
-        minQuality: 0.5,                    // Quality floor, dimensions are reduced below it
-        maxInputFileSize: 25 * 1024 * 1024, // Images bigger than this, in bytes, are not even decoded. 0 means unlimited.
-        onError: undefined                  // Called when an image can't be pasted: function (message, file) {}
+        onError: undefined  // Called when an image can't be pasted: function (message, file) {}
     };
+
+    var defaultCompressOptions = {
+        resize: true,                       // Allowed to reduce the image dimensions
+        reencode: true,                     // Allowed to change the image format and quality
+        mimeType: 'auto',                   // 'auto' keeps the input format when possible, or 'image/jpeg', 'image/webp'
+        quality: 0.8,                       // Starting quality of lossy formats, between 0 and 1
+        minQuality: 0.5,                    // Quality floor, dimensions are reduced below it
+        minScale: 0.25,                     // Dimensions floor, as a fraction of the dimensions fitting maxWidth/maxHeight (aspect ratio is kept)
+        maxInputFileSize: 25 * 1024 * 1024  // Images bigger than this, in bytes, are not even decoded. 0 means unlimited.
+    };
+
+    var LOSSY_TYPES = ['image/jpeg', 'image/webp'],
+        MAX_SCALE_STEPS = 20, // Safety net on the number of canvas encodings, the real floor is minScale
+        SCALE_STEP = 0.8;
 
     $.extend(true, $.trumbowyg, {
         langs: {
@@ -102,48 +112,121 @@
         });
     }
 
-    // Re-encode the image, lowering the quality first and then the dimensions, until it fits maxFileSize.
-    // Returns null when it still doesn't fit.
-    function encode(img, options) {
-        var mimeType = canEncode(options.mimeType) ? options.mimeType : 'image/jpeg',
+    function isLossy(mimeType) {
+        return LOSSY_TYPES.indexOf(mimeType) !== -1;
+    }
+
+    // compress: false | true | {...} => null | full compress options
+    function normalizeCompressOptions(compress) {
+        if (!compress) {
+            return null;
+        }
+        return $.extend({}, defaultCompressOptions, compress === true ? {} : compress);
+    }
+
+    // Output formats to try, in order of preference
+    function outputTypes(inputType, compressOptions) {
+        if (!compressOptions.reencode) {
+            // Resizing only: keep the input format, or give up when the browser can't encode it (GIF, BMP...)
+            return canEncode(inputType) ? [inputType] : [];
+        }
+
+        if (compressOptions.mimeType !== 'auto') {
+            return [canEncode(compressOptions.mimeType) ? compressOptions.mimeType : 'image/jpeg'];
+        }
+
+        // Keep the input format first, then fall back to a lossy one. WebP keeps the transparency, JPEG doesn't.
+        var types = canEncode(inputType) ? [inputType] : [],
+            lossyType = canEncode('image/webp') ? 'image/webp' : 'image/jpeg';
+
+        if (!isLossy(inputType)) {
+            types.push(lossyType);
+        }
+        return types;
+    }
+
+    function qualitiesFor(mimeType, compressOptions) {
+        if (!isLossy(mimeType) || !compressOptions.reencode) {
+            return [compressOptions.quality];
+        }
+
+        var qualities = [];
+        // Rounded to avoid 0.7999999 floating point steps
+        for (var q = compressOptions.quality; q >= compressOptions.minQuality - 1e-9; q = Math.round((q - 0.1) * 100) / 100) {
+            qualities.push(q);
+        }
+        return qualities.length ? qualities : [compressOptions.quality];
+    }
+
+    function draw(img, canvas, scale, mimeType) {
+        var context = canvas.getContext('2d');
+
+        // Resizing the canvas also clears it
+        canvas.width = Math.max(1, Math.round(img.naturalWidth * scale));
+        canvas.height = Math.max(1, Math.round(img.naturalHeight * scale));
+        if (mimeType === 'image/jpeg') {
+            // JPEG has no alpha channel: paint transparent areas in white instead of black
+            context.fillStyle = '#fff';
+            context.fillRect(0, 0, canvas.width, canvas.height);
+        }
+        context.drawImage(img, 0, 0, canvas.width, canvas.height);
+    }
+
+    // Search for the best encoding which fits maxFileSize and is smaller than the original file.
+    // Dimensions are only reduced when changing the format and quality isn't enough,
+    // and never below minScale of the dimensions fitting maxWidth and maxHeight.
+    // Returns null when no encoding fits.
+    function encode(img, file, options, compressOptions) {
+        var types = outputTypes(file.type, compressOptions),
             scale = Math.min(
                 1,
                 options.maxWidth ? options.maxWidth / img.naturalWidth : 1,
                 options.maxHeight ? options.maxHeight / img.naturalHeight : 1
             ),
-            quality = options.quality,
-            canvas = document.createElement('canvas'),
-            context = canvas.getContext('2d'),
-            dataUrl;
+            // The floor is relative to the dimensions which fit maxWidth and maxHeight
+            minScale = scale * Math.max(0, Math.min(1, compressOptions.minScale || 0)),
+            canvas = document.createElement('canvas');
 
-        for (var attempt = 0; attempt < 10; attempt += 1) {
-            // Resizing the canvas also clears it
-            canvas.width = Math.max(1, Math.round(img.naturalWidth * scale));
-            canvas.height = Math.max(1, Math.round(img.naturalHeight * scale));
-            if (mimeType === 'image/jpeg') {
-                // JPEG has no alpha channel: paint transparent areas in white instead of black
-                context.fillStyle = '#fff';
-                context.fillRect(0, 0, canvas.width, canvas.height);
-            }
-            context.drawImage(img, 0, 0, canvas.width, canvas.height);
-            dataUrl = canvas.toDataURL(mimeType, quality);
+        if (types.length === 0 || (scale < 1 && !compressOptions.resize)) {
+            return null;
+        }
 
-            if (fitsFileSize(dataUrlBytes(dataUrl), options)) {
-                return dataUrl;
+        for (var step = 0; step < MAX_SCALE_STEPS; step += 1) {
+            for (var t = 0; t < types.length; t += 1) {
+                var mimeType = types[t];
+
+                // Same lossless format at the same dimensions: nothing to gain
+                if (scale === 1 && mimeType === file.type && !isLossy(mimeType)) {
+                    continue;
+                }
+
+                draw(img, canvas, scale, mimeType);
+
+                var qualities = qualitiesFor(mimeType, compressOptions);
+                for (var q = 0; q < qualities.length; q += 1) {
+                    var dataUrl = canvas.toDataURL(mimeType, qualities[q]),
+                        bytes = dataUrlBytes(dataUrl);
+
+                    // Guardrail: never insert an image heavier than the original one
+                    if (bytes < file.size && fitsFileSize(bytes, options)) {
+                        return dataUrl;
+                    }
+                }
             }
-            if (quality - 0.1 >= options.minQuality) {
-                quality -= 0.1;
-            } else {
-                scale *= 0.8;
+
+            if (!compressOptions.resize || scale <= minScale) {
+                break;
             }
+            // The last attempt is made exactly at the floor
+            scale = Math.max(scale * SCALE_STEP, minScale);
         }
 
         return null;
     }
 
     // Resolves with the data URL to insert, compressed only when the image is too large
-    function compress(file, options, lang) {
-        if (options.maxInputFileSize > 0 && file.size > options.maxInputFileSize) {
+    function compress(file, options, compressOptions, lang) {
+        if (compressOptions.maxInputFileSize > 0 && file.size > compressOptions.maxInputFileSize) {
             return Promise.reject(new Error(lang.pasteImageTooLarge));
         }
 
@@ -152,7 +235,7 @@
                 return readAsDataUrl(file);
             }
 
-            var dataUrl = encode(img, options);
+            var dataUrl = encode(img, file, options, compressOptions);
             if (dataUrl === null) {
                 throw new Error(lang.pasteImageTooLarge);
             }
@@ -171,7 +254,8 @@
                         trumbowyg.o.plugins.pasteImage || {}
                     );
 
-                    var options = trumbowyg.o.plugins.pasteImage;
+                    var options = trumbowyg.o.plugins.pasteImage,
+                        compressOptions = normalizeCompressOptions(options.compress);
 
                     function insertImage(dataUrl) {
                         trumbowyg.execCmd('insertImage', dataUrl, false, true);
@@ -196,7 +280,7 @@
                                     file = items[i].getAsFile();
 
                                     // Validate file size, unless too large images get compressed
-                                    if (!options.compress && !fitsFileSize(file.size, options)) {
+                                    if (!compressOptions && !fitsFileSize(file.size, options)) {
                                         continue;
                                     }
 
@@ -211,7 +295,7 @@
                             pasteEvent.stopPropagation();
                             pasteEvent.preventDefault();
 
-                            if (!options.compress) {
+                            if (!compressOptions) {
                                 files.forEach(function (file) {
                                     readAsDataUrl(file).then(insertImage, reportError(file));
                                 });
@@ -225,7 +309,7 @@
                             // Compress the images one after another, to insert them in order
                             files.reduce(function (chain, file) {
                                 return chain.then(function () {
-                                    return compress(file, options, trumbowyg.lang)
+                                    return compress(file, options, compressOptions, trumbowyg.lang)
                                         .then(function (dataUrl) {
                                             if (isFirstImage) {
                                                 trumbowyg.restoreRange();
