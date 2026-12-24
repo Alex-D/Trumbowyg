@@ -504,6 +504,16 @@
                             applyTagClassesToElement(element);
                         });
                     };
+                    // Firefox cannot focus empty td/th: add a <br> so arrow keys can reach the cell
+                    var createEditableTableCell = function (tagName, attributes) {
+                        var cell = t.doc.createElement(tagName);
+                        if (attributes) {
+                            $(cell).attr(attributes);
+                        }
+                        cell.appendChild(t.doc.createElement('br'));
+
+                        return cell;
+                    };
                     var tableBuild = function () {
                         t.saveRange();
 
@@ -515,7 +525,7 @@
                             var $theadTr = $('<tr/>');
                             $theadTr.appendTo($thead);
                             for (var th = 0; th <= this.cellIndex; th += 1) {
-                                $('<th/>', {scope: 'col'}).appendTo($theadTr);
+                                $(createEditableTableCell('th', {scope: 'col'})).appendTo($theadTr);
                             }
                             $thead.appendTo($newTable);
                         }
@@ -529,7 +539,7 @@
                         for (var i = 0; i <= rowIndex; i += 1) {
                             var row = $('<tr/>').appendTo($tbody);
                             for (var j = 0; j <= colIndex; j += 1) {
-                                $('<td/>').appendTo(row);
+                                $(createEditableTableCell('td')).appendTo(row);
                             }
                         }
 
@@ -693,7 +703,7 @@
                                     }
                                 }
 
-                                $('<td/>').appendTo($newRow);
+                                $(createEditableTableCell('td')).appendTo($newRow);
                             }
 
                             // add row to table
@@ -742,7 +752,7 @@
 
                             // add columns according to current columns count
                             for (var columnIndex = 0; columnIndex < columnCount; columnIndex += 1) {
-                                $('<th/>').appendTo($theadRow);
+                                $(createEditableTableCell('th')).appendTo($theadRow);
                             }
 
                             // add thead to table
@@ -810,7 +820,7 @@
 
                                 // Create and append the cell next to the previous
                                 var $previousCell = previousRealCellState.element;
-                                var newCellElement = t.doc.createElement($previousCell.tagName);
+                                var newCellElement = createEditableTableCell($previousCell.tagName);
                                 if (cellIndex === 0 && isBefore) {
                                     $previousCell.before(newCellElement);
                                 } else {
@@ -1143,7 +1153,7 @@
                                     ]);
                                     var previousCellElement = previousCellState.element;
                                     for (; colIndex < cellState.colspan; colIndex += 1) {
-                                        var newCellElement = t.doc.createElement(previousCellElement.tagName);
+                                        var newCellElement = createEditableTableCell(previousCellElement.tagName);
                                         $(previousCellElement).after(newCellElement);
                                     }
                                 }
