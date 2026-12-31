@@ -13,8 +13,8 @@
 jQuery.trumbowyg.langs.tr = {
     viewHTML: 'HTML Kodu',
 
-    undo: 'Yinele',
-    redo: 'Geri al',
+    undo: 'Geri al',
+    redo: 'Yinele',
 
     formatting: 'Biçimlendirme',
     p: 'Paragraf',
